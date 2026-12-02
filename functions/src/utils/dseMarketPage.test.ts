@@ -9,6 +9,8 @@ import {
   extractTradingDate,
   findOpeningPrice,
   formatChange,
+  isBondSymbol,
+  isValidFirestoreDocId,
   quoteToStockData,
 } from "./dseMarketPage";
 // Only dependency-free modules here: root CI runs `npm ci` without
@@ -124,6 +126,100 @@ describe("extractEquityQuotes", () => {
     const oldHomepage =
       '<table id="equity-watch"><tbody><tr><td>CRDB</td></tr></tbody></table>';
     expect(extractEquityQuotes(oldHomepage)).toEqual([]);
+  });
+
+  // Issue #227: from 2026-12-01 dse.co.tz lists bonds in the same payload.
+  // These rows are copied from the live page; the `/` in the symbol used to
+  // crash the Firestore write for the whole day.
+  describe("bond rows", () => {
+    const bondRow = (symbol: string, overrides: Record<string, unknown> = {}) =>
+      quoteJson({
+        symbol,
+        name: symbol,
+        bidVol: null,
+        askVol: null,
+        last: 18.3806,
+        prevClose: 18.3806,
+        pct: 0,
+        value: 0,
+        volume: 0,
+        trades: null,
+        high: 18.3806,
+        low: 18.3806,
+        mcap: 0,
+        ...overrides,
+      });
+
+    it("leaves bond rows out, keeping the equities around them", () => {
+      const page = flight(
+        [
+          quoteJson(),
+          bondRow("NBC-2022/27.T1"),
+          bondRow("TMRC-23/28.T4"),
+          quoteJson({ symbol: "NMB" }),
+        ].join(","),
+      );
+      expect(extractEquityQuotes(page).map((q) => q.symbol)).toEqual([
+        "CRDB",
+        "NMB",
+      ]);
+    });
+
+    it("leaves out bonds with spaces, ranges and traded volume", () => {
+      const page = flight(
+        [
+          quoteJson(),
+          bondRow("ABK-2025/30 TZS", { volume: 9500000 }),
+          bondRow("TCB-STAWI- 25/30"),
+          bondRow("CRDB-2023/2028T1", { volume: 12000000, high: 101.14, low: 101.14 }),
+          bondRow("I&M-2026/2031.T1"),
+        ].join(","),
+      );
+      expect(extractEquityQuotes(page).map((q) => q.symbol)).toEqual(["CRDB"]);
+    });
+
+    it("returns no quotes for a page that holds only bonds", () => {
+      expect(extractEquityQuotes(flight(bondRow("NBC-2022/27.T1")))).toEqual([]);
+    });
+  });
+});
+
+describe("isBondSymbol", () => {
+  it("flags symbols with a coupon/maturity range", () => {
+    for (const symbol of [
+      "NBC-2022/27.T1",
+      "TMRC-23/28.T4",
+      "ABK-2025/30 TZS",
+      "TCB-STAWI- 25/30",
+      "KCB-2026/29",
+    ]) {
+      expect(isBondSymbol(symbol)).toBe(true);
+    }
+  });
+
+  it("does not flag equities or ETFs", () => {
+    for (const symbol of ["CRDB", "NMB", "DCB", "IEACLC-ETF", "ZAN-ETF", "VERTEX ETF"]) {
+      expect(isBondSymbol(symbol)).toBe(false);
+    }
+  });
+});
+
+describe("isValidFirestoreDocId", () => {
+  it("accepts the symbols we store", () => {
+    for (const id of ["CRDB", "IEACLC-ETF", "ZAN-ETF", "TCCL", "I&M"]) {
+      expect(isValidFirestoreDocId(id)).toBe(true);
+    }
+  });
+
+  it("rejects ids Firestore would read as a path or reserve", () => {
+    for (const id of ["", "NBC-2022/27.T1", "A/B", ".", "..", "__name__"]) {
+      expect(isValidFirestoreDocId(id)).toBe(false);
+    }
+  });
+
+  it("still allows dots and double underscores that aren't reserved", () => {
+    expect(isValidFirestoreDocId("A.B")).toBe(true);
+    expect(isValidFirestoreDocId("__A")).toBe(true);
   });
 });
 

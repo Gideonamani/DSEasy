@@ -54,6 +54,32 @@ const EAT_OFFSET_SECONDS = 3 * 60 * 60; // Africa/Dar_es_Salaam is UTC+3, no DST
 const isNum = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v);
 
+/**
+ * The page's quote payload also carries corporate/government bonds (issue
+ * #227), identified by a coupon/maturity range in the symbol, e.g.
+ * "NBC-2022/27.T1", "TMRC-23/28.T4", "ABK-2025/30 TZS". They aren't equities
+ * (no market cap or deals, and some carry meaningless prices), and the `/`
+ * makes the symbol unusable as a Firestore document ID.
+ */
+export function isBondSymbol(symbol: string): boolean {
+  return symbol.includes("/");
+}
+
+/**
+ * Whether `id` can be used as a Firestore document ID: no `/` (it would be read
+ * as a path separator), not `.` or `..`, and not of the reserved `__name__`
+ * form. A safety net for anything the equity filter doesn't anticipate.
+ */
+export function isValidFirestoreDocId(id: string): boolean {
+  return (
+    id.length > 0 &&
+    !id.includes("/") &&
+    id !== "." &&
+    id !== ".." &&
+    !/^__.*__$/.test(id)
+  );
+}
+
 const numOrNull = (v: unknown): number | null => (isNum(v) ? v : null);
 
 /** Decode and concatenate the page's React flight chunks into one string. */
@@ -71,7 +97,8 @@ function decodeFlightPayload(html: string): string {
 
 /**
  * Extract every equity/ETF quote on the page, de-duplicated by symbol.
- * Objects missing a required numeric field are skipped rather than guessed at.
+ * Objects missing a required numeric field are skipped rather than guessed at,
+ * and bond rows are left out (see `isBondSymbol`).
  */
 export function extractEquityQuotes(html: string): DseEquityQuote[] {
   const payload = decodeFlightPayload(html);
@@ -86,7 +113,7 @@ export function extractEquityQuotes(html: string): DseEquityQuote[] {
     }
 
     const symbol = typeof raw.symbol === "string" ? raw.symbol.trim() : "";
-    if (!symbol || bySymbol.has(symbol)) continue;
+    if (!symbol || isBondSymbol(symbol) || bySymbol.has(symbol)) continue;
 
     const { last, prevClose, high, low, volume, value, mcap } = raw;
     if (
