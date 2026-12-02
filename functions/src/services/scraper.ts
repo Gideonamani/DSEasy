@@ -8,6 +8,7 @@ import {
   extractEquityQuotes,
   extractTradingDate,
   findOpeningPrice,
+  isValidFirestoreDocId,
   quoteToStockData,
 } from "../utils/dseMarketPage";
 import {
@@ -146,6 +147,43 @@ async function alertOnUnrecognizedSymbols(
 }
 
 /**
+ * Visibility-only alert for rows whose symbol can't be used as a Firestore
+ * document ID (e.g. contains "/"). Such a row used to throw while building the
+ * write batch and fail the whole day's import (issue #227); it is now skipped
+ * and the rest of the day is imported. Bond rows are already dropped by
+ * `extractEquityQuotes`, so reaching this means a new kind of row appeared.
+ */
+async function alertOnInvalidSymbols(
+  date: string,
+  symbols: string[],
+): Promise<void> {
+  if (symbols.length === 0) return;
+
+  try {
+    console.warn(
+      JSON.stringify({
+        event: "SCRAPER_INVALID_SYMBOL",
+        date,
+        symbols,
+        message: `Skipped ${symbols.length} row(s) whose symbol is not a valid Firestore document ID.`,
+      }),
+    );
+
+    await sendScraperAlert(
+      `⚠️ DSE Scraper: skipped invalid symbol ${symbols.map((s) => `"${s}"`).join(", ")}`,
+      `The scraper skipped ${symbols.length} row(s) for ${date} because the symbol ` +
+        `can't be used as a Firestore document ID (e.g. it contains "/"):\n\n` +
+        `${symbols.join("\n")}\n\n` +
+        `The rest of the day's data was imported normally. If these are not bonds ` +
+        `(bond rows are already filtered out), the dse.co.tz page format may have ` +
+        `changed — check functions/src/utils/dseMarketPage.ts.`,
+    );
+  } catch (error) {
+    console.error("Failed to send invalid-symbol alert:", error);
+  }
+}
+
+/**
  * Record the DSE daily-report link for `formattedDate`, if present among the
  * homepage's report cards and not already recorded. Best-effort: the report
  * card can lag behind the summary table appearing, and we don't yet know the
@@ -236,13 +274,21 @@ export async function scrapeDSEAndWriteToFirestore(
     const knownSymbols = new Set(
       (await db.collection("trends").select().get()).docs.map((d) => d.id),
     );
+    const resolvable = quotes
+      .map((quote) => ({
+        symbol: resolveSymbol(quote.symbol, knownSymbols),
+        quote,
+      }))
+      .filter((item) => item.symbol);
+
+    // Never let one malformed symbol fail the whole day: skip it and alert.
+    const invalidSymbols = resolvable
+      .filter((item) => !isValidFirestoreDocId(item.symbol))
+      .map((item) => item.symbol);
+    await alertOnInvalidSymbols(formattedDate, invalidSymbols);
+
     const { kept: resolvedQuotes, dropped } = dedupeResolvedQuotes(
-      quotes
-        .map((quote) => ({
-          symbol: resolveSymbol(quote.symbol, knownSymbols),
-          quote,
-        }))
-        .filter((item) => item.symbol),
+      resolvable.filter((item) => isValidFirestoreDocId(item.symbol)),
     );
 
     if (dropped.length > 0) {
