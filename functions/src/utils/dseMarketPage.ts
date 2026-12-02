@@ -258,12 +258,14 @@ export function formatChange(pct: number): string {
  * the derived metrics. `symbol` is the canonical (already resolved) symbol,
  * `open` the opening price (the page doesn't publish one), and
  * `dayTotalTurnover` the market-wide turnover used for `turnoverPercent`.
+ * `source` tags the row's origin; the scraper's `"scraper"` is the default.
  */
 export function quoteToStockData(
   quote: DseEquityQuote,
   symbol: string,
   open: number,
   dayTotalTurnover: number,
+  source: StockData["source"] = "scraper",
 ): StockData {
   const { last: close, prevClose, high, low, value: turnover, volume } = quote;
   const deals = quote.trades ?? 0;
@@ -280,7 +282,7 @@ export function quoteToStockData(
 
   return {
     symbol,
-    source: "scraper" as const,
+    source,
     open,
     prevClose,
     close,
