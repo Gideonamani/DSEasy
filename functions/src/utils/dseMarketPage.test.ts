@@ -366,6 +366,16 @@ describe("quoteToStockData", () => {
     });
     expect(Number.isFinite(stock.turnoverPerMcap)).toBe(true);
   });
+
+  it("tags rows as scraper unless told otherwise (issue #229 backfill uses report)", () => {
+    const quote = find("CRDB");
+    expect(quoteToStockData(quote, "CRDB", 2830, dayTotalTurnover).source).toBe(
+      "scraper",
+    );
+    expect(
+      quoteToStockData(quote, "CRDB", 2830, dayTotalTurnover, "report").source,
+    ).toBe("report");
+  });
 });
 
 describe("dedupeResolvedQuotes", () => {

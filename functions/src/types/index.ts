@@ -34,7 +34,11 @@ export interface MarketWatchEntry {
 
 export interface StockData {
   symbol: string;
-  source: "api" | "scraper";
+  /**
+   * Where the row came from: `api` (marketWatch), `scraper` (dse.co.tz page)
+   * or `report` (backfilled from the daily report JSON, see issue #229).
+   */
+  source: "api" | "scraper" | "report";
   open: number;
   prevClose: number;
   close: number;
